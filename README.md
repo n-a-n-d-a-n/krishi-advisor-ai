@@ -247,3 +247,12 @@ MIT License - see [LICENSE](LICENSE) for details.
 - [NHB Horticulture Statistics](https://nhb.gov.in) - baseline data
 - [ICAR CIPHET](https://ciphet.in) - post-harvest spoilage benchmarks
 - [IMD](https://imd.gov.in) - monsoon seasonal patterns
+
+
+### Hosted sessions and storage
+
+Set `KRISHI_SECRET_KEY` to a persistent random secret shared by all application
+workers. Local development generates a temporary signing key when this variable
+is absent. Changing the key signs users out. Set `KRISHI_DB_PATH` to the
+SQLite file on a persistent writable volume. Back up the active database before
+switching paths. A fresh database initializes its own schema and crop catalog.

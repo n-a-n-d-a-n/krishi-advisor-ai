@@ -5,7 +5,8 @@ import sqlite3
 import os
 from datetime import datetime
 
-DB_PATH = os.path.join(os.path.dirname(__file__), 'data', 'krishi.db')
+DB_PATH = os.path.abspath(os.environ.get('KRISHI_DB_PATH') or
+                          os.path.join(os.path.dirname(__file__), 'data', 'krishi.db'))
 os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 
 
@@ -135,7 +136,7 @@ def init_db():
 def seed_price_history():
     """Seed 3 years of synthetic price history for all crops."""
     import numpy as np
-    np.random.seed(42)
+    rng = np.random.RandomState(42)
 
     # Base prices per crop (₹/kg approximate)
     base_prices = {
@@ -158,17 +159,21 @@ def seed_price_history():
             for month in range(1, 13):
                 seasonal = base * 0.25 * np.sin(2 * np.pi * (month - 4) / 12)
                 trend    = base * 0.05 * (year - 2021)
-                noise    = np.random.normal(0, base * 0.08)
+                noise    = rng.normal(0, base * 0.08)
                 price    = max(round(base + seasonal + trend + noise, 2), 1.0)
                 records.append((crop['id'], month, year, price, 'Maharashtra'))
 
+    c.execute("BEGIN IMMEDIATE")
+    existing = set(tuple(row) for row in c.execute(
+        "SELECT crop_id, month, year, district FROM price_history WHERE source='system'"))
+    missing = [row for row in records if (row[0], row[1], row[2], row[4]) not in existing]
     c.executemany(
-        'INSERT OR IGNORE INTO price_history (crop_id, month, year, price, district) VALUES (?,?,?,?,?)',
-        records
+        'INSERT INTO price_history (crop_id, month, year, price, district) VALUES (?,?,?,?,?)',
+        missing
     )
     conn.commit()
     conn.close()
-    print(f"[DB] Seeded {len(records)} price records.")
+    print(f"[DB] Seeded {len(missing)} price records.")
 
 
 if __name__ == '__main__':
