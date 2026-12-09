@@ -2,6 +2,10 @@
 # Multi-page Flask application for Indian farmers
 
 import os, json, hashlib, datetime
+import math
+import secrets
+from werkzeug.security import check_password_hash, generate_password_hash
+from contextlib import closing
 from functools import wraps
 from flask import (Flask, render_template, request, jsonify,
                    redirect, url_for, session, flash, g)
@@ -9,7 +13,7 @@ from database import get_db, init_db, seed_price_history
 from ai_engine import full_analysis, predict_prices
 
 app = Flask(__name__)
-app.secret_key = 'krishi-v2-secret-2024-maharashtra'
+app.secret_key = os.environ.get('KRISHI_SECRET_KEY') or secrets.token_hex(32)
 app.config['UPLOAD_FOLDER'] = os.path.join(os.path.dirname(__file__), 'uploads')
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 # Initialize DB on startup (required for Vercel)
@@ -21,7 +25,11 @@ seed_price_history()
 #  HELPERS
 # ══════════════════════════════════════════════════════════════════════════════
 
-def hash_pw(pw): return hashlib.sha256(pw.encode()).hexdigest()
+def verify_password(stored, password):
+    if len(stored) == 64 and all(c in "0123456789abcdef" for c in stored):
+        return secrets.compare_digest(stored, hashlib.sha256(password.encode()).hexdigest())
+    return check_password_hash(stored, password)
+
 
 def login_required(f):
     @wraps(f)
@@ -98,7 +106,7 @@ def register():
 
             conn.execute(
                 'INSERT INTO users (name, phone, village, district, password_hash, lang) VALUES (?,?,?,?,?,?)',
-                (name, phone_digits, village, district, hash_pw(password), 'mr')
+                (name, phone_digits, village, district, generate_password_hash(password), 'mr')
             )
             conn.commit()
             conn.close()
@@ -132,13 +140,15 @@ def login():
                 flash('❌ हा नंबर नोंदणीकृत नाही / Phone not registered. Please register first.', 'danger')
                 return render_template('login.html')
 
-            user = conn.execute(
-                'SELECT * FROM users WHERE phone=? AND password_hash=?',
-                (phone, hash_pw(password))
-            ).fetchone()
+            user = conn.execute('SELECT * FROM users WHERE phone=?', (phone,)).fetchone()
+            valid = user is not None and verify_password(user['password_hash'], password)
+            if valid and len(user['password_hash']) == 64:
+                conn.execute('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?',
+                             (generate_password_hash(password), user['id'], user['password_hash']))
+                conn.commit()
             conn.close()
 
-            if user:
+            if valid:
                 session.clear()
                 session['user_id']   = user['id']
                 session['user_name'] = user['name']
@@ -292,44 +302,38 @@ def add_stock():
 def sell_stock(stock_id):
     uid = session['user_id']
     try:
-        conn  = get_db()
-        st    = conn.execute('SELECT * FROM stock WHERE id=? AND user_id=?',
-                             (stock_id, uid)).fetchone()
-        if not st:
-            flash('Stock not found', 'danger')
-            return redirect(url_for('stock'))
-
-        qty        = float(request.form.get('quantity_kg') or 0)
+        qty = float(request.form.get('quantity_kg') or 0)
         sale_price = float(request.form.get('sale_price') or 0)
-        if qty <= 0 or sale_price <= 0:
-            flash('योग्य प्रमाण आणि भाव भरा / Enter valid quantity and price', 'danger')
-            return redirect(url_for('stock'))
-        total  = qty * sale_price
-        cost   = float(st['production_cost'] or 0)
-        profit = total - cost * qty
+        total = qty * sale_price
+        if not all(math.isfinite(n) and n > 0 for n in (qty, sale_price, total)):
+            raise ValueError
+    except (TypeError, ValueError):
+        flash('योग्य प्रमाण आणि भाव भरा / Enter valid quantity and price', 'danger')
+        return redirect(url_for('stock'))
 
-        conn.execute('''
+    with closing(get_db()) as conn, conn:
+        # Reserve the write transaction before reading the available quantity.
+        conn.execute("BEGIN IMMEDIATE")
+        st = conn.execute("SELECT * FROM stock WHERE id=? AND user_id=? AND status='stored'",
+                          (stock_id, uid)).fetchone()
+        if st is None or qty > st['quantity_kg']:
+            flash('Insufficient stock for this sale.', 'warning')
+            return redirect(url_for('stock'))
+
+        remaining = st['quantity_kg'] - qty
+        profit = total - float(st['production_cost'] or 0) * qty
+        conn.execute("""
             INSERT INTO sales
             (user_id,stock_id,crop_id,quantity_kg,sale_price,total_amount,
              buyer,sale_date,profit,notes)
             VALUES (?,?,?,?,?,?,?,?,?,?)
-        ''', (uid, stock_id, st['crop_id'], qty, sale_price, total,
+        """, (uid, stock_id, st['crop_id'], qty, sale_price, total,
               request.form.get('buyer',''),
               request.form.get('sale_date', datetime.date.today().isoformat()),
               round(profit, 2), request.form.get('notes','')))
-
-        # Update stock quantity
-        new_qty = st['quantity_kg'] - qty
-        if new_qty <= 0:
-            conn.execute('UPDATE stock SET status="sold" WHERE id=?', (stock_id,))
-        else:
-            conn.execute('UPDATE stock SET quantity_kg=? WHERE id=?', (new_qty, stock_id))
-
-        conn.commit()
-        conn.close()
-        flash(f'विक्री नोंदवली! नफा: ₹{profit:.0f} / Sale recorded! Profit: ₹{profit:.0f}', 'success')
-    except Exception as e:
-        flash(f'Error: {str(e)}', 'danger')
+        conn.execute('UPDATE stock SET quantity_kg=?, status=? WHERE id=?',
+                     (remaining, 'sold' if remaining == 0 else 'stored', stock_id))
+    flash(f'विक्री नोंदवली! नफा: ₹{profit:.0f} / Sale recorded! Profit: ₹{profit:.0f}', 'success')
     return redirect(url_for('stock'))
 
 
@@ -464,5 +468,5 @@ if __name__ == '__main__':
     print("  🌿 KrishiAdvisor AI V2")
     print("  http://127.0.0.1:5000")
     print("=" * 60)
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(port=5000)
 
