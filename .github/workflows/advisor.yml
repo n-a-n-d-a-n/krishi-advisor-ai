@@ -1,0 +1,26 @@
+name: Advisor checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Block new or modified runtime databases
+        run: |
+          if ! git diff --quiet --diff-filter=ACMRT HEAD^ HEAD -- '*.db' '*.db-*' '*.sqlite*'; then
+            echo "Runtime databases must stay outside version control."
+            exit 1
+          fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+        env:
+          KRISHI_DB_PATH: ${{ runner.temp }}/krishi-test.db

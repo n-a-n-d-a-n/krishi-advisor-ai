@@ -104,8 +104,8 @@ def load_model(crop_name, crop_id, user_prices=None):
                 raise ValueError('stale model')
             return bundle, scaler, meta
         except Exception:
-            for p in [mf, sf, jf]:
-                if os.path.exists(p): os.remove(p)
+            # A failed read must never delete the saved model files.
+            return None, None, None
     return None, None, None
 
 
@@ -136,7 +136,9 @@ def predict_prices(crop_name, crop_id, current_price, user_prices=None, months_a
         # Inject user-provided past prices if given
         if user_prices:
             for i, p in enumerate(user_prices[-3:]):
-                offset = len(user_prices) - i
+                if p is None:
+                    continue
+                offset = len(user_prices[-3:]) - i
                 pm_    = ((now.month - offset - 1) % 12) + 1
                 py_    = now.year if now.month > offset else now.year - 1
                 price_map[f"{py_},{pm_}"] = float(p)
@@ -244,13 +246,18 @@ def simulate_all(crop_name,qty,current_price,prod_cost,pred_prices,transport,sto
         r=calc_profit(qty,sp,prod_cost,transport,storage_rate,m,temperature)
         r.update({'strategy':f'{m} महिने साठवा / Store {m}M','strategy_type':'store','predicted_price':sp})
         strategies.append(r)
-    best_m=max(range(1,5),key=lambda m:pred_prices.get(m,0))
-    best_sp=pred_prices.get(best_m,current_price); half=qty/2
-    r1=calc_profit(half,current_price,prod_cost,0,0,0,temperature)
-    r2=calc_profit(half,best_sp,prod_cost,transport,storage_rate,best_m,temperature)
+    # Compare the stored half after storage costs and spoilage. A higher
+    # forecast price can still leave less profit. Prefer the earlier month on ties.
+    half = qty / 2
+    r1 = calc_profit(half, current_price, prod_cost, 0, 0, 0, temperature)
+    r2 = max((calc_profit(half, pred_prices.get(m, current_price), prod_cost,
+                          transport, storage_rate, m, temperature) for m in range(1, 5)),
+             key=lambda option: option['profit'])
+    best_m = r2['months']
+    best_sp = pred_prices.get(best_m, current_price)
     pc=r1['total_cost']+r2['total_cost']; pe=half+r2['effective_qty']
     strategies.append({'strategy':f'अर्धे-अर्धे / Partial (50%+{best_m}M)','strategy_type':'partial',
-        'months':best_m,'spoilage_pct':r2['spoilage_pct'],'effective_qty':round(pe,2),
+        'months':best_m,'spoilage_pct':round(r2['spoilage_pct'] / 2, 2),'effective_qty':round(pe,2),
         'total_cost':round(pc,2),'revenue':round(r1['revenue']+r2['revenue'],2),
         'profit':round(r1['profit']+r2['profit'],2),'breakeven':round(pc/pe if pe>0 else 0,2),
         'roi_pct':round((r1['profit']+r2['profit'])/pc*100 if pc>0 else 0,1),'predicted_price':best_sp})

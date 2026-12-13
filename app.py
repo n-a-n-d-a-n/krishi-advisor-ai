@@ -370,60 +370,74 @@ def advisor():
     return render_template('advisor.html', user=get_current_user(), crops=crops)
 
 
+def _amount(data, key, default, *, positive=False):
+    raw = data.get(key, default)
+    if raw == "":
+        raw = default
+    if isinstance(raw, bool):
+        raise ValueError(f"Invalid {key}")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Invalid {key}") from None
+    if not math.isfinite(value) or value < 0 or (positive and value == 0):
+        raise ValueError(f"Invalid {key}")
+    return value
+
+
 @app.route('/api/predict', methods=['POST'])
 def api_predict():
+    d = request.get_json(silent=True) if request.is_json else request.form.to_dict()
+    if not isinstance(d, dict) or not d:
+        return jsonify(error="Provide a JSON object or form with crop details."), 400
     try:
-        d = request.get_json() or request.form.to_dict()
+        crop_name = str(d.get('crop_name', '')).strip().lower()
+        qty = _amount(d, 'quantity', None, positive=True)
+        buy_price = _amount(d, 'current_price', None, positive=True)
+        prod_cost = _amount(d, 'production_cost', 0)
+        transport = _amount(d, 'transport_cost', 2)
+        storage = _amount(d, 'storage_cost', 2)
+        temp = str(d.get('temperature', 'medium')).strip().lower()
+        if temp not in ('low', 'medium', 'high'):
+            raise ValueError("Choose low, medium or high temperature.")
+        user_prices = [None if d.get(k) in (None, '') else _amount(d, k, None, positive=True)
+                       for k in ('past_price_1', 'past_price_2', 'past_price_3')]
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
 
-        crop_name = str(d.get('crop_name', 'onion')).lower().strip()
-        qty       = float(d.get('quantity', 100) or 100)
-        buy_price = float(d.get('current_price', 10) or 10)
-        prod_cost = float(d.get('production_cost', 0) or 0)
-        transport = float(d.get('transport_cost', 2) or 2)
-        storage   = float(d.get('storage_cost', 2) or 2)
-        temp      = str(d.get('temperature', 'medium') or 'medium')
-
-        # Always resolve crop_id from DB by name — prevents FOREIGN KEY error
-        conn     = get_db()
-        crop_row = conn.execute('SELECT id FROM crops WHERE name_en=?', (crop_name,)).fetchone()
-        if not crop_row:
-            crop_row = conn.execute('SELECT id FROM crops WHERE name_en LIKE ?', (f'%{crop_name}%',)).fetchone()
-        crop_id = crop_row['id'] if crop_row else 1
-        conn.close()
-
-        user_prices = []
-        for k in ['past_price_1', 'past_price_2', 'past_price_3']:
-            v = d.get(k)
-            if v:
-                try: user_prices.append(float(v))
-                except: pass
-
+    with closing(get_db()) as db:
+        crop = db.execute('SELECT id FROM crops WHERE name_en=?', (crop_name,)).fetchone()
+    if crop is None:
+        return jsonify(error="Choose a crop from /api/crops."), 400
+    crop_id = crop['id']
+    try:
         result = full_analysis(
             crop_id, crop_name, qty, buy_price, prod_cost,
             transport, storage, temp,
-            user_prices if user_prices else None
+            user_prices if any(user_prices) else None
         )
 
-        # Save to DB — wrapped so it never blocks the result
-        if 'user_id' in session:
-            try:
-                conn = get_db()
-                conn.execute('''
+        encoded = json.dumps(result, allow_nan=False)
+    except (OverflowError, ValueError):
+        return jsonify(error="Could not calculate a finite result for these inputs."), 400
+    except Exception:
+        app.logger.exception("Prediction failed")
+        return jsonify(error="Unable to calculate this scenario."), 500
+
+    if 'user_id' in session:
+        try:
+            with closing(get_db()) as db, db:
+                db.execute("""
                     INSERT INTO predictions
                     (user_id,crop_id,quantity,current_price,best_strategy,
                      expected_profit,risk_level,result_json)
                     VALUES (?,?,?,?,?,?,?,?)
-                ''', (session['user_id'], crop_id, qty, buy_price,
+                """, (session['user_id'], crop_id, qty, buy_price,
                       result['best_strategy'], result['expected_profit'],
-                      result['risk'], json.dumps(result)))
-                conn.commit()
-                conn.close()
-            except Exception:
-                pass  # logging failure must never block the AI result
-
-        return jsonify(result)
-    except Exception as e:
-        return jsonify({'error': str(e)}), 400
+                      result['risk'], encoded))
+        except Exception:
+            app.logger.exception("Could not save prediction history")
+    return jsonify(result)
 
 
 @app.route('/api/crops')

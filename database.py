@@ -134,7 +134,7 @@ def init_db():
 
 
 def seed_price_history():
-    """Seed 3 years of synthetic price history for all crops."""
+    """Seed 4 years of synthetic price history for all crops."""
     import numpy as np
     rng = np.random.RandomState(42)
 

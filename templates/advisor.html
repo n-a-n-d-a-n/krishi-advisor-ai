@@ -126,14 +126,14 @@
           <!-- Past Prices -->
           <div style="background:var(--green-pale);border-radius:12px;padding:1rem;margin-bottom:1rem;">
             <div style="font-family:'Baloo 2',cursive;font-size:.9rem;font-weight:700;color:var(--green);margin-bottom:.6rem;">
-              📅 <span data-mr="मागील ३ वर्षांचे भाव (AI साठी)" data-en="Past 3 Year Prices (for AI)">मागील ३ वर्षांचे भाव (AI साठी)</span>
+              📅 <span data-mr="मागील ३ महिन्यांचे भाव (ऐच्छिक)" data-en="Previous three monthly prices (optional)">मागील ३ महिन्यांचे भाव (ऐच्छिक)</span>
             </div>
             <div class="row g-2">
-              {% for i,yr in [(1,'3 वर्षांपूर्वी'),(2,'2 वर्षांपूर्वी'),(3,'गेल्या वर्षी')] %}
+              {% for i,mr,en in [(1,'३ महिन्यांपूर्वी','3 months ago'),(2,'२ महिन्यांपूर्वी','2 months ago'),(3,'मागील महिना','Last month')] %}
               <div class="col-4">
-                <label class="form-label" style="font-size:.75rem;">{{ yr }}</label>
+                <label class="form-label" style="font-size:.75rem;" data-mr="{{ mr }}" data-en="{{ en }}">{{ mr }}</label>
                 <input type="number" class="form-control form-control-sm"
-                       name="past_price_{{ i }}" placeholder="₹/kg" step="0.1" min="0"/>
+                       name="past_price_{{ i }}" placeholder="₹/kg" step="0.1" min="0.1"/>
               </div>
               {% endfor %}
             </div>
