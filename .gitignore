@@ -6,4 +6,10 @@ __pycache__/
 *.zip
 uploads/*
 !uploads/.gitkeep
-data/krishi.db
+data/*.db
+data/*.db-*
+data/*.sqlite
+data/*.sqlite3
+data/*.sqlite*-*
+.venv/
+.pytest_cache/

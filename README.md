@@ -8,7 +8,7 @@
 [![Flask](https://img.shields.io/badge/Flask-3.1.3-000000?style=flat&logo=flask)](https://flask.palletsprojects.com)
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-1.8.0-F7931E?style=flat&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
 [![SQLite](https://img.shields.io/badge/SQLite-3-003B57?style=flat&logo=sqlite)](https://sqlite.org)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Advisor checks](https://github.com/n-a-n-d-a-n/krishi-advisor-ai/actions/workflows/advisor.yml/badge.svg)](https://github.com/n-a-n-d-a-n/krishi-advisor-ai/actions/workflows/advisor.yml)
 
 ---
 
@@ -20,19 +20,28 @@
 
 ---
 
-## 📌 Problem Statement
+## What does the advisor compare?
 
-Indian farmers lose **30–40% of potential income** due to poor timing of crop sales and lack of market intelligence. They make sell/store decisions based on hearsay, not data - with no bilingual tool accessible to Marathi-speaking farmers.
+A higher forecast price can still leave a farmer with less income after storage and spoilage. This Marathi and English prototype compares selling now, storing for one to four months, selling half now and processing supported crops. It ranks the scenarios by estimated profit.
 
-**KrishiAdvisor AI solves this** by predicting crop prices up to 4 months ahead and recommending the single best strategy - Sell Now, Store, or Process - to maximise farm profit.
+### A reproducible example
 
----
+The [scenario test](test_advisor.py) uses 100 kg of onions, a current price of ₹10/kg, production cost of ₹4/kg, medium temperature and zero transport and storage charges. It fixes the four monthly prices at ₹12, ₹11, ₹11 and ₹13 to isolate the arithmetic.
+
+| Scenario | Quantity sold | Estimated profit |
+| --- | ---: | ---: |
+| Sell today | 100 kg | ₹600 |
+| Store one month | 93 kg | ₹716 |
+| Store four months | 72 kg | ₹536 |
+| Sell half today and store half for one month | 96.5 kg | ₹658 |
+
+Month four has the highest price, but month one yields the highest profit. These are illustrative inputs. The model uses historical data and simplified assumptions. Check current local prices and costs before relying on a scenario.
 
 ## ✨ Features
 
 - 🤖 **AI Price Prediction** - 30 crop-specific ensemble ML models (Gradient Boosting + Random Forest + Ridge) trained on 25 years of Maharashtra price data (2000–2024)
 - 📊 **Strategy Comparison** - Ranks Sell Now / Store 1 – 4 months / Partial / Process strategies by profit, ROI, and risk
-- 🦠 **Crop-Specific Spoilage Model** - Real post-harvest spoilage rates per crop (ICAR/NHB data), compound decay, and storage-type awareness (home / warehouse / cold chain)
+- 🦠 **Storage scenarios** - Compare time and temperature assumptions with explicit costs and saleable quantities.
 - 🌐 **Bilingual UI** - Full Marathi + English interface throughout
 - 🧑‍🌾 **Farm Management** - Stock tracking, sales history, profit dashboard
 - 🔌 **REST API** - `/api/predict` endpoint for integration with mobile apps or WhatsApp bots
@@ -49,7 +58,7 @@ Final Price = 0.55 × GradientBoosting + 0.35 × RandomForest + 0.10 × Ridge
 
 ### Key Innovation - Year-over-Year (YoY) Feature Engineering
 
-Unlike naive models that use last month's price (lag-1), KrishiAdvisor uses **same-month-last-year** as its primary predictor - because June's price this year is best predicted from June last year, not from May this year.
+The model combines same-month prices from prior years with recent monthly prices and seasonal features. Optional prices in the form refer to the preceding three months, oldest first.
 
 **23 features per sample:**
 - Same-month prices for last 1, 2, 3 years (`sm1`, `sm2`, `sm3`)
@@ -59,57 +68,13 @@ Unlike naive models that use last month's price (lag-1), KrishiAdvisor uses **sa
 - Annual trend, rolling momentum (3M vs 6M), volatility index
 - Normalised price level vs 5-year average
 
-### Model Performance (30 crops)
+### Reading model results
 
-| Metric | Min | Average | Max |
-|--------|-----|---------|-----|
-| R² Score | 0.771 | **0.955** | 0.990 |
-| MAPE | 2.02% | **6.64%** | 27.55% |
-| Training data span | 25 years | 25 years | 25 years |
+[Training code](train_models.py) uses [the bundled monthly dataset](data/maharashtra_crop_prices.csv). The R² and MAPE in the saved metadata describe fit on training rows. The separate `cv_mae` field summarizes time-split errors. Preprocessing and aggregate features use the full series, so these figures may overstate performance on future data. For example, [onion metadata](models/onion_meta.json) reports a training MAE of ₹3.23/kg and a time-split MAE of ₹14.11/kg. A future evaluation should fit preprocessing and feature statistics separately inside each training window.
 
-<details>
-<summary>📋 Per-crop accuracy (click to expand)</summary>
+### Storage assumptions
 
-| Crop | R² | MAPE |
-|------|----|------|
-| Cotton | 0.9895 | 2.94% |
-| Wheat | 0.9855 | 2.02% |
-| Sugarcane | 0.9855 | 2.35% |
-| Pomegranate | 0.9828 | 3.85% |
-| Turmeric | 0.9821 | 3.39% |
-| Coconut | 0.9801 | 3.12% |
-| Soybean | 0.9763 | 3.20% |
-| Orange | 0.9751 | 4.69% |
-| Grapes | 0.9748 | 4.87% |
-| Banana | 0.9709 | 3.53% |
-| Mango | 0.9693 | 6.21% |
-| Onion | 0.9358 | 13.79% |
-| Tomato | 0.7709 | 27.55%* |
-
-*Tomato is India's most volatile crop swings ₹5 to ₹160/kg within weeks.
-
-</details>
-
----
-
-## 🦠 Crop-Specific Spoilage Model
-
-Spoilage varies by crop biology, temperature, and storage type:
-
-| Crop | Category | 1M (warehouse) | 3M (warehouse) | 3M (cold) |
-|------|----------|----------------|----------------|-----------|
-| Strawberry | Very Perishable | 50.0% | 87.5% | 16.9% |
-| Tomato | Very Perishable | 30.0% | 65.7% | 20.8% |
-| Mango | Perishable | 28.0% | 62.7% | 15.9% |
-| Onion | Storable | 6.0% | 16.9% | 7.0% |
-| Potato | Storable | 5.0% | 14.3% | 4.4% |
-| Wheat | Durable | 1.0% | 3.0% | 1.5% |
-
-Uses **compound decay**: `spoilage = 1 − (1 − monthly_rate)^months`
-
-Storage types: `home` · `warehouse` · `cold`
-
----
+[The scenario engine](ai_engine.py) uses a common linear loss assumption across crops for the four-month horizon. Low, medium and high temperatures add 5%, 7% and 10% loss per month respectively. For partial sales the loss applies only to the stored half. Storage type is an inventory field. It does not alter the forecast.
 
 ## 🌱 Crops Covered (30 Total)
 
@@ -138,16 +103,14 @@ krishi-advisor-ai/
 ├── render.yaml
 ├── vercel.json
 ├── README.md
-├── KrishiAdvisor_Hackathon_Documentation.docx
 ├── models/
 │   ├── banana_model.pkl
 │   ├── banana_scaler.pkl
 │   ├── banana_meta.json
-│   ├── ... (27 more crops)
+│   ├── ... (29 more crops)
 │   ├── _summary.json
 │   └── training_summary.json
 ├── data/
-│   ├── krishi.db
 │   ├── maharashtra_crop_prices.csv
 │   └── large_dataset.csv
 ├── templates/
@@ -168,6 +131,9 @@ krishi-advisor-ai/
 
 ## 🚀 Getting Started
 
+Use Python 3.12 in a virtual environment. **Existing installations** should back up their SQLite file outside the checkout before pulling changes. Point `KRISHI_DB_PATH` to that persistent copy to retain accounts and inventory. For a fresh demo, set the path to a new file. The app initializes 30 crops, four years of synthetic reference prices and no accounts or stock. Training uses the separate CSV dataset.
+
+
 ```bash
 # 1. Clone the repo
 git clone https://github.com/n-a-n-d-a-n/krishi-advisor-ai.git
@@ -176,7 +142,18 @@ cd krishi-advisor-ai
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Run the app
+```
+
+For a fresh demo on macOS or Linux, use
+
+```sh
+KRISHI_DB_PATH="$HOME/krishi-demo/krishi.db" python app.py
+```
+
+On Windows PowerShell, use
+
+```powershell
+$env:KRISHI_DB_PATH = Join-Path $HOME "krishi-demo/krishi.db"
 python app.py
 ```
 
@@ -197,10 +174,11 @@ Open `http://localhost:5000`
   "production_cost": 6.0,
   "transport_cost": 2.0,
   "storage_cost": 1.5,
-  "temperature": "medium",
-  "storage_type": "warehouse"
+  "temperature": "medium"
 }
 ```
+
+The API accepts JSON or form input. Use the exact English crop name, a positive quantity in kg and a positive current price in ₹/kg. Costs can be zero. Optional `past_price_1`, `past_price_2` and `past_price_3` mean three, two and one month ago. Invalid scenarios return HTTP 400.
 
 ### `GET /api/crops`
 Returns all 30 supported crops with Marathi names.
@@ -235,11 +213,14 @@ Built by team Harvest Helions(Dev Lohiya, Harish Panpaliya, Radhyeshyam Lahoti, 
 
 ---
 
-## 📄 License
+## Run the checks
 
-MIT License - see [LICENSE](LICENSE) for details.
+```sh
+python -m pip install pytest
+python -m pytest -q
+```
 
----
+Tests use temporary databases. They cover startup, concurrent stock sales, sign-in migration, prediction validation, monthly inputs, storage comparisons and fallback behavior.
 
 ## 🙏 Data Sources
 
