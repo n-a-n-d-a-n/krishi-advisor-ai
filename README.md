@@ -37,6 +37,22 @@ The [scenario test](test_advisor.py) uses 100 kg of onions, a current price of �
 
 Month four has the highest price, but month one yields the highest profit. These are illustrative inputs. The model uses historical data and simplified assumptions. Check current local prices and costs before relying on a scenario.
 
+### Check the onion calculation
+
+The example charges production costs on all 100 kg, including the onions lost in storage. At ₹4/kg that is ₹400 in every row.
+
+- **One month** — 93 kg × ₹12 − ₹400 = ₹716.
+- **Four months** — 72 kg × ₹13 − ₹400 = ₹536.
+- **Split sale** — 50 kg × ₹10 + 46.5 kg × ₹12 − ₹400 = ₹658.
+
+After [setup](#-getting-started), run the focused check from the repository root.
+
+```bash
+python -m pytest -q test_advisor.py::test_zero_costs_and_partial_storage
+```
+
+The test sends both form and JSON requests to `/api/predict`. It checks the top profit, total cost, partial-sale profit and 3.5 kg loss on the stored half. It substitutes fixed prices so the result measures the strategy calculations independently of forecast accuracy.
+
 ## ✨ Features
 
 - 🤖 **AI Price Prediction** - 30 crop-specific ensemble ML models (Gradient Boosting + Random Forest + Ridge) trained on 25 years of Maharashtra price data (2000–2024)
